@@ -1,0 +1,105 @@
+services:
+  openbis-ingress:
+    container_name: openbis-ingress
+    image: haproxytech/haproxy-ubuntu:latest
+    depends_on:
+      - app
+    ports:
+      - "443:443"
+      - "80:80"
+    restart: unless-stopped
+    volumes:
+      - ./haproxy/haproxy-openbis.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+      - ./certs/ssl-cert-snakeoil.pem:/etc/ssl/private/localhost.crt:ro
+      - ./certs/ssl-cert-snakeoil.key:/etc/ssl/private/localhost.crt.key:ro
+    networks:
+      - openbis-network
+
+  db:
+    container_name: openbis-db
+    image: postgres:15
+    environment:
+      - POSTGRES_PASSWORD=mysecretpassword
+      - PGDATA=/var/lib/postgresql/data
+      - POSTGRES_HOST_AUTH_METHOD=trust
+    restart: unless-stopped
+    volumes:
+      - openbis-db-data:/var/lib/postgresql/data
+    networks:
+      - openbis-network
+
+  app:
+    container_name: openbis-app
+    image: openbis/openbis-app:20.10.12.2
+    depends_on:
+      - db
+    env_file:
+      - openbis-app.env
+    restart: unless-stopped
+    volumes:
+      - openbis-app-data:/data
+      - openbis-app-etc:/etc/openbis
+      - openbis-app-logs:/var/log/openbis
+      - openbis-app-core-plugins:/home/openbis/servers/core-plugins
+    networks:
+      - openbis-network
+    ports:
+      - 8081:8081
+      - 8080:8080
+
+  # FastAPI service (for RO-Crate export functionality)
+  fastapi:
+    container_name: fastapi-service
+    build: ./fastapi   # Folder containing main.py, exporter.py and Dockerfile
+    restart: unless-stopped
+    networks:
+      - openbis-network 
+    extra_hosts: # Allows container to access host machine via "localhost"
+      - localhost:host-gateway
+    volumes: # Shared volume for RO-Crate data exchange
+      - rocrate-data:/data
+      - rocrate-data:/var/lib/neo4j/import     
+    depends_on:
+      - neo4j   
+
+  # Neo4j graph database
+  neo4j:
+    image: neo4j:5.26
+    container_name: neo4j
+    ports:
+      - "7474:7474" # Web interface (browser UI)
+      - "7687:7687" # Bolt protocol (used by applications)
+    environment:
+      NEO4J_AUTH: neo4j/testpassword  # Authentication credentials
+      NEO4J_PLUGINS: '["apoc", "n10s"]' # Enable plugins (APOC and Neosemantics)
+      # Allow unrestricted access to plugin procedures
+      NEO4J_dbms_security_procedures_unrestricted: "apoc.*,n10s.*"  
+      NEO4J_dbms_security_procedures_allowlist: "apoc.*,n10s.*"
+      NEO4J_server_directories_plugins: "/plugins"  # Plugin directory inside container
+    volumes:
+      # Persistent data, logs, plugins, and import directory
+      - ./neo4j/data:/data
+      - ./neo4j/logs:/logs
+      - rocrate-data:/var/lib/neo4j/import  # Volume is mounted in the container & appears there as a folder (because Neo4j only allows file imports from this specific folder)
+      - ./neo4j/plugins:/plugins  
+    restart: unless-stopped
+    networks:
+      - openbis-network
+
+volumes:
+  openbis-db-data:
+    name: "openbis-db-data"
+  openbis-app-data:
+    name: "openbis-app-data"
+  openbis-app-etc:
+    name: "openbis-app-etc"
+  openbis-app-logs:
+    name: "openbis-app-logs"
+  openbis-app-core-plugins:
+    name: "openbis-app-core-plugins"
+  rocrate-data:
+    name: "rocrate-data"
+
+networks:
+  openbis-network:
+    name: "openbis-network"

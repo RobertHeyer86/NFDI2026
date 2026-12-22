@@ -1,0 +1,7 @@
+neo4j>=5.0
+fastapi
+uvicorn
+pybis
+pandas
+rocrate
+requests
